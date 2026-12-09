@@ -11,6 +11,49 @@ namespace JsonDiff;
 /// JSON Merge Patch replaces arrays as whole values and cannot represent edits to
 /// individual array elements.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A merge patch is itself a JSON document that is applied to a target by recursively
+/// overlaying it on the target (RFC 7386, section 2):
+/// </para>
+/// <list type="bullet">
+/// <item><description>If the patch is a JSON object, each member is applied to the target's
+/// member of the same name. A member whose value is <c>null</c> removes that member from the
+/// target. Other members are merged recursively, or assigned if the target member is not an object.</description></item>
+/// <item><description>If the patch is any other JSON value (string, number, boolean, array), it replaces
+/// the target entirely. Arrays are always replaced as a whole and are never merged element by element.</description></item>
+/// </list>
+/// <para>
+/// Because of the null-as-delete rule, a merge patch cannot express the value <c>null</c> for a
+/// member. A property whose value changed to JSON <c>null</c> is therefore indistinguishable from a
+/// removal once formatted. Callers that must preserve explicit nulls should use
+/// <see cref="JsonPatchFormatter"/> (RFC 6902) instead.
+/// </para>
+/// <para>
+/// Each <see cref="JsonChange"/> is mapped as follows: <see cref="ChangeKind.Added"/> and
+/// <see cref="ChangeKind.Changed"/> write <see cref="JsonChange.Right"/>, and
+/// <see cref="ChangeKind.Removed"/> writes JSON <c>null</c>. Changes are grouped into a single
+/// object tree, so the output for multiple changes under a shared parent is one nested object.
+/// Changes at the root (path <c>""</c>) replace the whole document.
+/// </para>
+/// <para>
+/// This class is static and stateless, and it performs no I/O. It does not validate that the output
+/// applies cleanly to any particular target document.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code language="csharp">
+/// string left  = """{"name":"Ann","age":30,"city":"Oslo"}""";
+/// string right = """{"name":"Ann","age":31}""";
+///
+/// var changes = JsonDiffer.Diff(left, right);
+/// string patch = JsonMergePatchFormatter.ToJsonMergePatch(changes);
+///
+/// // patch == {"age":31,"city":null}
+/// // Applying the patch to `left` (RFC 7386) yields `right`:
+/// // "age" is overwritten with 31, and "city" is removed because its value is null.
+/// </code>
+/// </example>
 public static class JsonMergePatchFormatter
 {
     /// <summary>
@@ -18,12 +61,33 @@ public static class JsonMergePatchFormatter
     /// Added and changed values are written from <see cref="JsonChange.Right"/>,
     /// while removed values are represented by JSON <see langword="null"/>.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The output is a single JSON object (or a replacement value for a root change) with no
+    /// whitespace. Each path segment becomes an object member. A later change for the same path,
+    /// or for a descendant of a path already written, overwrites the earlier entry.
+    /// </para>
+    /// <para>
+    /// A path segment that looks like an array index is rejected even when its parent is an
+    /// object. The check treats <c>"-"</c>, <c>"0"</c>, and any positive integer without leading zeros as an
+    /// index. For this reason, an object property named <c>"0"</c> cannot be formatted by this method.
+    /// </para>
+    /// <para>
+    /// Changes with <see cref="ChangeKind.Moved"/> are not supported. Pass only changes produced by
+    /// <see cref="JsonDiffer"/> or equivalent Added, Removed, and Changed changes.
+    /// </para>
+    /// </remarks>
     /// <param name="changes">The changes to format.</param>
     /// <returns>A JSON string containing the merge-patch document.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="changes"/> is <c>null</c>.</exception>
+    /// <exception cref="FormatException">
+    /// Thrown when a change's <see cref="JsonChange.Path"/> is not a valid RFC 6901 JSON Pointer
+    /// (for example, a non-empty path that does not begin with <c>/</c>, or an invalid <c>~</c> escape).
+    /// </exception>
     /// <exception cref="NotSupportedException">
     /// Thrown when a path contains an array index. RFC 7386 can replace an entire
-    /// array, but it cannot express an edit to an individual array element.
+    /// array, but it cannot express an edit to an individual array element. Also thrown when a change
+    /// has a kind that this formatter does not handle (currently <see cref="ChangeKind.Moved"/>).
     /// </exception>
     public static string ToJsonMergePatch(IReadOnlyList<JsonChange> changes)
     {
