@@ -128,10 +128,11 @@ public static class JsonDiffer
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
 
-        return WalkAndCompare(JsonPointer.Root, left, right, options, 0, 0);
+        int nodeCount = 0;
+        return WalkAndCompare(JsonPointer.Root, left, right, options, 0, ref nodeCount);
     }
 
-    private static bool WalkAndCompare(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, int nodeCount)
+    private static bool WalkAndCompare(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, ref int nodeCount)
     {
         // Check depth limit first
         if (opt.MaxDepth.HasValue && depth >= opt.MaxDepth.Value)
@@ -140,9 +141,9 @@ public static class JsonDiffer
             return string.Equals(left.GetRawText(), right.GetRawText(), StringComparison.Ordinal);
         }
 
-        // Check node count limit
-        int currentNodeCount = nodeCount + 1; // Count this node
-        if (opt.MaxNodeCount.HasValue && currentNodeCount > opt.MaxNodeCount.Value)
+        // Check node count limit; counted the same way as Walk so Diff and DeepEquals agree.
+        nodeCount++;
+        if (opt.MaxNodeCount.HasValue && nodeCount > opt.MaxNodeCount.Value)
         {
             throw new JsonDiffLimitExceededException(
                 $"JSON document exceeds maximum node count limit of {opt.MaxNodeCount.Value} nodes at path '{path.ToPointerString()}'.",
@@ -158,15 +159,15 @@ public static class JsonDiffer
         switch (left.ValueKind)
         {
             case JsonValueKind.Object:
-                return CompareObjects(path, left, right, opt, depth, currentNodeCount);
+                return CompareObjects(path, left, right, opt, depth, ref nodeCount);
             case JsonValueKind.Array:
-                return CompareArrays(path, left, right, opt, depth, currentNodeCount);
+                return CompareArrays(path, left, right, opt, depth, ref nodeCount);
             default:
                 return ScalarEquals(left, right, opt);
         }
     }
 
-    private static bool CompareObjects(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, int nodeCount)
+    private static bool CompareObjects(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, ref int nodeCount)
     {
         var comparer = opt.IgnorePropertyCase
             ? StringComparer.OrdinalIgnoreCase
@@ -176,18 +177,15 @@ public static class JsonDiffer
         var leftProps = CollectProperties(left, comparer);
         var rightProps = CollectProperties(right, comparer);
 
-        int accumulatedNodeCount = nodeCount;
         foreach (var (name, lv) in leftProps)
         {
             var childPath = path.Append(name);
             if (rightProps.TryGetValue(name, out var rv))
             {
-                if (!WalkAndCompare(childPath, lv, rv, opt, depth + 1, accumulatedNodeCount))
+                if (!WalkAndCompare(childPath, lv, rv, opt, depth + 1, ref nodeCount))
                 {
                     return false;
                 }
-                // Count the property value node
-                accumulatedNodeCount++;
             }
             else
             {
@@ -208,7 +206,7 @@ public static class JsonDiffer
         return true;
     }
 
-    private static bool CompareArrays(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, int nodeCount)
+    private static bool CompareArrays(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, ref int nodeCount)
     {
         var l = left.EnumerateArray().ToArray();
         var r = right.EnumerateArray().ToArray();
@@ -221,7 +219,7 @@ public static class JsonDiffer
         for (var i = 0; i < l.Length; i++)
         {
             var childPath = path.Append(i.ToString());
-            if (!WalkAndCompare(childPath, l[i], r[i], opt, depth + 1, nodeCount))
+            if (!WalkAndCompare(childPath, l[i], r[i], opt, depth + 1, ref nodeCount))
             {
                 return false;
             }
@@ -384,7 +382,9 @@ public static class JsonDiffer
 
             for (int j = 0; j < r.Length; j++)
             {
-                if (!matchedRightIndices[j] && WalkAndCompare(path, l[i], r[j], opt, depth + 1, nodeCount))
+                // Probe on a copy so failed candidate comparisons do not count toward MaxNodeCount.
+                var probeCount = nodeCount;
+                if (!matchedRightIndices[j] && WalkAndCompare(path, l[i], r[j], opt, depth + 1, ref probeCount))
                 {
                     matchedLeftIndices[i] = true;
                     matchedRightIndices[j] = true;
