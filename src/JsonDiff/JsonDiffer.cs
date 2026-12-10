@@ -412,6 +412,17 @@ public static class JsonDiffer
         }
     }
 
+    /// <summary>
+    /// Diffs arrays matched by the key that <see cref="DiffOptions.ArrayKeySelector"/> reads from each object element.
+    /// </summary>
+    /// <remarks>
+    /// An element has a key when the selector resolves to a string or number. Matching rule: the first occurrence
+    /// of each key on the left is paired with the first occurrence of the same key on the right, and the pair is
+    /// diffed with the left index as the path. Every other element is reported whole, at its own index:
+    /// left elements that are unkeyed, repeat an earlier left key, or have no right partner are Removed at their
+    /// left index; right elements that are unkeyed, repeat an earlier right key, or have no left partner are Added
+    /// at their right index. Removed changes are emitted in descending index order and Added in ascending order.
+    /// </remarks>
     private static void WalkArrayKeyed(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(opt.ArrayKeySelector))
@@ -421,60 +432,71 @@ public static class JsonDiffer
             return;
         }
 
-        // Extract key from each element using the JSON-Pointer path
-        var leftDict = new Dictionary<string, JsonElement>();
-        var rightDict = new Dictionary<string, JsonElement>();
+        // Keys are read once per element; the index into l/r is the element's position in its array.
+        var leftKeys = ExtractKeys(l, opt.ArrayKeySelector);
+        var rightKeys = ExtractKeys(r, opt.ArrayKeySelector);
+        var leftFirst = IndexFirstOccurrences(leftKeys);
+        var rightFirst = IndexFirstOccurrences(rightKeys);
 
-        foreach (var element in l)
+        // Left elements that are not a matched first occurrence; collected ascending, reported descending.
+        var removed = new List<int>();
+        for (var i = 0; i < l.Length; i++)
         {
-            if (TryGetKey(element, opt.ArrayKeySelector, out var key, out var value))
+            if (leftKeys[i] is { } key && leftFirst[key] == i && rightFirst.TryGetValue(key, out var j))
             {
-                leftDict[key!] = value;
+                Walk(path.Append(i.ToString()), l[i], r[j], opt, sink, depth + 1, ref nodeCount, ct);
             }
             else
             {
-                // If we can't extract a key, treat the whole element as the value
-                // This will be reported as removed
-                sink.Add(new JsonChange(ChangeKind.Removed, path.ToPointerString(), element.Clone(), null));
+                removed.Add(i);
             }
         }
 
-        foreach (var element in r)
+        // Descending index order so sequential RFC 6902 "remove" ops keep later indices valid (as in WalkArrayOrdered).
+        for (var k = removed.Count - 1; k >= 0; k--)
         {
-            if (TryGetKey(element, opt.ArrayKeySelector, out var key, out var value))
+            var i = removed[k];
+            sink.Add(new JsonChange(ChangeKind.Removed, path.Append(i.ToString()).ToPointerString(), l[i].Clone(), null));
+        }
+
+        // Right elements that are not a matched first occurrence, reported at their index in r.
+        for (var j = 0; j < r.Length; j++)
+        {
+            if (rightKeys[j] is { } key && rightFirst[key] == j && leftFirst.ContainsKey(key))
             {
-                rightDict[key!] = value;
+                continue;
             }
-            else
+
+            sink.Add(new JsonChange(ChangeKind.Added, path.Append(j.ToString()).ToPointerString(), null, r[j].Clone()));
+        }
+    }
+
+    private static string?[] ExtractKeys(JsonElement[] elements, string keySelector)
+    {
+        var keys = new string?[elements.Length];
+        for (var i = 0; i < elements.Length; i++)
+        {
+            if (TryGetKey(elements[i], keySelector, out var key, out _))
             {
-                // If we can't extract a key, treat as added
-                sink.Add(new JsonChange(ChangeKind.Added, path.ToPointerString(), null, element.Clone()));
+                keys[i] = key;
             }
         }
 
-        // Compare elements with matching keys
-        foreach (var kvp in leftDict)
+        return keys;
+    }
+
+    private static Dictionary<string, int> IndexFirstOccurrences(string?[] keys)
+    {
+        var first = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < keys.Length; i++)
         {
-            if (rightDict.TryGetValue(kvp.Key, out var rightElement))
+            if (keys[i] is { } key)
             {
-                var elementPath = path.Append(Array.IndexOf(l, kvp.Value).ToString());
-                Walk(elementPath, kvp.Value, rightElement, opt, sink, depth + 1, ref nodeCount, ct);
-                rightDict.Remove(kvp.Key); // Mark as matched
-            }
-            else
-            {
-                // Key exists in left but not in right - report as removed
-                var elementPath = path.Append(Array.IndexOf(l, kvp.Value).ToString());
-                sink.Add(new JsonChange(ChangeKind.Removed, elementPath.ToPointerString(), kvp.Value.Clone(), null));
+                first.TryAdd(key, i);
             }
         }
 
-        // Report remaining elements in right as added
-        foreach (var kvp in rightDict)
-        {
-            var elementPath = path.Append((l.Length + Array.IndexOf(r, kvp.Value)).ToString());
-            sink.Add(new JsonChange(ChangeKind.Added, elementPath.ToPointerString(), null, kvp.Value.Clone()));
-        }
+        return first;
     }
 
     private static bool TryGetKey(JsonElement element, string keySelector, out string? key, out JsonElement value)
