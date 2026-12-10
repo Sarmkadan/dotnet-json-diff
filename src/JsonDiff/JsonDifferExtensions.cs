@@ -57,20 +57,17 @@ public static class JsonDifferExtensions
     /// <param name="options">Optional diff options. Uses <see cref="DiffOptions.Default"/> if null.</param>
     /// <returns>A list of changes between the two JSON documents.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="leftUtf8"/> or <paramref name="rightUtf8"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="leftUtf8"/> or <paramref name="rightUtf8"/> is empty.</exception>
     /// <exception cref="JsonDiffException">Either input is not valid JSON.</exception>
     public static IReadOnlyList<JsonChange> Diff(ReadOnlySpan<byte> leftUtf8, ReadOnlySpan<byte> rightUtf8, DiffOptions? options = null)
     {
         options = DiffOptions.Resolve(options);
 
-        if (leftUtf8.IsEmpty && rightUtf8.IsEmpty)
-        {
-            return Array.Empty<JsonChange>();
-        }
+        ThrowIfEmpty(leftUtf8, nameof(leftUtf8));
+        ThrowIfEmpty(rightUtf8, nameof(rightUtf8));
 
-        var lReader = new Utf8JsonReader(leftUtf8);
-        var rReader = new Utf8JsonReader(rightUtf8);
-        using var l = JsonDocument.ParseValue(ref lReader);
-        using var r = JsonDocument.ParseValue(ref rReader);
+        using var l = ParseUtf8(leftUtf8);
+        using var r = ParseUtf8(rightUtf8);
         return JsonDiffer.Diff(l.RootElement, r.RootElement, options);
     }
 
@@ -91,8 +88,8 @@ public static class JsonDifferExtensions
         ArgumentNullException.ThrowIfNull(leftStream);
         ArgumentNullException.ThrowIfNull(rightStream);
 
-        using var l = JsonDocument.Parse(leftStream);
-        using var r = JsonDocument.Parse(rightStream);
+        using var l = ParseStream(leftStream);
+        using var r = ParseStream(rightStream);
         return JsonDiffer.Diff(l.RootElement, r.RootElement, options);
     }
 
@@ -116,9 +113,9 @@ public static class JsonDifferExtensions
         ArgumentNullException.ThrowIfNull(leftStream);
         ArgumentNullException.ThrowIfNull(rightStream);
 
-        using var l = await JsonDocument.ParseAsync(leftStream, cancellationToken: cancellationToken).ConfigureAwait(false);
-        using var r = await JsonDocument.ParseAsync(rightStream, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return JsonDiffer.Diff(l.RootElement, r.RootElement, options);
+        using var l = await ParseStreamAsync(leftStream, cancellationToken).ConfigureAwait(false);
+        using var r = await ParseStreamAsync(rightStream, cancellationToken).ConfigureAwait(false);
+        return JsonDiffer.Diff(l.RootElement, r.RootElement, options, cancellationToken);
     }
 
     /// <summary>
@@ -129,6 +126,7 @@ public static class JsonDifferExtensions
     /// <param name="options">Optional diff options. Uses <see cref="DiffOptions.Default"/> if null.</param>
     /// <returns>A list of changes between the two JSON documents.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="left"/> or <paramref name="right"/> is null.</exception>
+    /// <exception cref="JsonDiffException">Either node serializes to JSON that cannot be parsed.</exception>
     public static IReadOnlyList<JsonChange> Diff(JsonNode? left, JsonNode? right, DiffOptions? options = null)
     {
         options = DiffOptions.Resolve(options);
@@ -136,8 +134,8 @@ public static class JsonDifferExtensions
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
 
-        using var lDoc = JsonDocument.Parse(left.ToJsonString());
-        using var rDoc = JsonDocument.Parse(right.ToJsonString());
+        using var lDoc = ParseText(left.ToJsonString());
+        using var rDoc = ParseText(right.ToJsonString());
         return JsonDiffer.Diff(lDoc.RootElement, rDoc.RootElement, options);
     }
 
@@ -277,20 +275,17 @@ public static class JsonDifferExtensions
     /// <param name="options">Optional diff options. Uses <see cref="DiffOptions.Default"/> if null.</param>
     /// <returns><c>true</c> if the documents are semantically equal; otherwise, <c>false</c>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="leftUtf8"/> or <paramref name="rightUtf8"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="leftUtf8"/> or <paramref name="rightUtf8"/> is empty.</exception>
     /// <exception cref="JsonDiffException">Either input is not valid JSON.</exception>
     public static bool DeepEquals(ReadOnlySpan<byte> leftUtf8, ReadOnlySpan<byte> rightUtf8, DiffOptions? options = null)
     {
         options = DiffOptions.Resolve(options);
 
-        if (leftUtf8.IsEmpty && rightUtf8.IsEmpty)
-        {
-            return true;
-        }
+        ThrowIfEmpty(leftUtf8, nameof(leftUtf8));
+        ThrowIfEmpty(rightUtf8, nameof(rightUtf8));
 
-        var lReader = new Utf8JsonReader(leftUtf8);
-        var rReader = new Utf8JsonReader(rightUtf8);
-        using var l = JsonDocument.ParseValue(ref lReader);
-        using var r = JsonDocument.ParseValue(ref rReader);
+        using var l = ParseUtf8(leftUtf8);
+        using var r = ParseUtf8(rightUtf8);
         return JsonDiffer.DeepEquals(l.RootElement, r.RootElement, options);
     }
 
@@ -311,8 +306,8 @@ public static class JsonDifferExtensions
         ArgumentNullException.ThrowIfNull(leftStream);
         ArgumentNullException.ThrowIfNull(rightStream);
 
-        using var l = JsonDocument.Parse(leftStream);
-        using var r = JsonDocument.Parse(rightStream);
+        using var l = ParseStream(leftStream);
+        using var r = ParseStream(rightStream);
         return JsonDiffer.DeepEquals(l.RootElement, r.RootElement, options);
     }
 
@@ -336,8 +331,8 @@ public static class JsonDifferExtensions
         ArgumentNullException.ThrowIfNull(leftStream);
         ArgumentNullException.ThrowIfNull(rightStream);
 
-        using var l = await JsonDocument.ParseAsync(leftStream, cancellationToken: cancellationToken).ConfigureAwait(false);
-        using var r = await JsonDocument.ParseAsync(rightStream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var l = await ParseStreamAsync(leftStream, cancellationToken).ConfigureAwait(false);
+        using var r = await ParseStreamAsync(rightStream, cancellationToken).ConfigureAwait(false);
         return JsonDiffer.DeepEquals(l.RootElement, r.RootElement, options);
     }
 
@@ -349,6 +344,7 @@ public static class JsonDifferExtensions
     /// <param name="options">Optional diff options. Uses <see cref="DiffOptions.Default"/> if null.</param>
     /// <returns><c>true</c> if the nodes are semantically equal; otherwise, <c>false</c>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="left"/> or <paramref name="right"/> is null.</exception>
+    /// <exception cref="JsonDiffException">Either node serializes to JSON that cannot be parsed.</exception>
     public static bool DeepEquals(JsonNode? left, JsonNode? right, DiffOptions? options = null)
     {
         options = DiffOptions.Resolve(options);
@@ -356,8 +352,8 @@ public static class JsonDifferExtensions
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
 
-        using var lDoc = JsonDocument.Parse(left.ToJsonString());
-        using var rDoc = JsonDocument.Parse(right.ToJsonString());
+        using var lDoc = ParseText(left.ToJsonString());
+        using var rDoc = ParseText(right.ToJsonString());
         return JsonDiffer.DeepEquals(lDoc.RootElement, rDoc.RootElement, options);
     }
 
@@ -458,4 +454,64 @@ public static class JsonDifferExtensions
 
         return JsonDiffer.DeepEquals(left.RootElement, right.RootElement, options);
     }
+
+    private static void ThrowIfEmpty(ReadOnlySpan<byte> utf8, string paramName)
+    {
+        if (utf8.IsEmpty)
+        {
+            throw new ArgumentException("Value cannot be empty.", paramName);
+        }
+    }
+
+    private static JsonDocument ParseUtf8(ReadOnlySpan<byte> utf8)
+    {
+        var reader = new Utf8JsonReader(utf8);
+        try
+        {
+            return JsonDocument.ParseValue(ref reader);
+        }
+        catch (JsonException ex)
+        {
+            throw InvalidJson(ex);
+        }
+    }
+
+    private static JsonDocument ParseStream(Stream stream)
+    {
+        try
+        {
+            return JsonDocument.Parse(stream);
+        }
+        catch (JsonException ex)
+        {
+            throw InvalidJson(ex);
+        }
+    }
+
+    private static async Task<JsonDocument> ParseStreamAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (JsonException ex)
+        {
+            throw InvalidJson(ex);
+        }
+    }
+
+    private static JsonDocument ParseText(string json)
+    {
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw InvalidJson(ex);
+        }
+    }
+
+    private static JsonDiffException InvalidJson(JsonException ex) =>
+        new("Either input is not valid JSON.", ex);
 }

@@ -256,7 +256,7 @@ public class DiffOptionsTests
     [Fact]
     public void Diff_ExtensionBytesOverload_InvalidOptions_ThrowsBeforeParsingInput()
     {
-        // Arrange: empty input would normally short-circuit, so validation must run first
+        // Arrange: empty input is rejected, so option validation must run first
         var options = new DiffOptions { NumberComparison = (NumberComparison)999 };
 
         // Act
