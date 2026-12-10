@@ -39,45 +39,39 @@ public static class JsonChangeExtensions
     }
 
     /// <summary>
-    /// Filters the collection to only include changes whose path starts with the specified pointer prefix.
-    /// The prefix match is done on path segments, not raw string prefix.
-    /// For example, "/a" will match "/a/b" but not "/ab".
+    /// Filters the collection to only include changes whose path equals the specified pointer or lies beneath it.
+    /// The prefix is compared as an RFC 6901 pointer, segment by segment: "/a" matches "/a" and "/a/b" but not "/ab".
+    /// An empty prefix "" is the whole-document pointer and matches every change.
+    /// "/" points to the property with an empty name, so it matches only changes at "/" or "//..." paths, not the root.
+    /// A trailing slash is significant: "/a/" points to the empty-named child of "/a", not to "/a".
+    /// A null prefix matches no changes.
     /// </summary>
     /// <param name="changes">The collection of changes to filter.</param>
-    /// <param name="pointerPrefix">The JSON Pointer prefix to match (e.g., "/user/roles").</param>
-    /// <returns>An enumerable containing only changes under the specified path prefix.</returns>
+    /// <param name="pointerPrefix">The RFC 6901 JSON Pointer to match (e.g., "/user/roles"); "" matches all changes.</param>
+    /// <returns>An enumerable containing only changes at or under the specified pointer.</returns>
     /// <exception cref="ArgumentNullException">changes is null.</exception>
     public static IEnumerable<JsonChange> UnderPath(this IReadOnlyList<JsonChange> changes, string pointerPrefix)
     {
         ArgumentNullException.ThrowIfNull(changes);
-        if (string.IsNullOrEmpty(pointerPrefix))
+        if (pointerPrefix is null)
         {
             yield break;
         }
 
+        if (pointerPrefix.Length == 0)
+        {
+            foreach (var change in changes)
+            {
+                yield return change;
+            }
+
+            yield break;
+        }
+
+        var descendantPrefix = pointerPrefix + '/';
         foreach (var change in changes)
         {
-            // Handle root path
-            if (pointerPrefix == "/")
-            {
-                yield return change;
-                continue;
-            }
-
-            // Check for exact match first
-            if (change.Path == pointerPrefix)
-            {
-                yield return change;
-                continue;
-            }
-
-            // Normalize pointerPrefix to always end with '/' for prefix matching
-            var normalizedPrefix = pointerPrefix.EndsWith('/')
-                ? pointerPrefix
-                : pointerPrefix + '/';
-
-            // Check if the path starts with the normalized prefix (prefix match)
-            if (change.Path.StartsWith(normalizedPrefix, StringComparison.Ordinal))
+            if (change.Path == pointerPrefix || change.Path.StartsWith(descendantPrefix, StringComparison.Ordinal))
             {
                 yield return change;
             }

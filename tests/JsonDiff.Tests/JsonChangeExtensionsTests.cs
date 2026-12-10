@@ -124,21 +124,59 @@ public class JsonChangeExtensionsTests
     }
 
     [Fact]
-    public void UnderPath_WithRootPath_ReturnsAllChanges()
+    public void UnderPath_WithEmptyPrefix_ReturnsAllChanges()
     {
         // Arrange
         var changes = new JsonChange[]
         {
             new JsonChange(ChangeKind.Added, "/a", null, JsonSerializer.SerializeToElement("1")),
             new JsonChange(ChangeKind.Removed, "/b", JsonSerializer.SerializeToElement("2"), null),
-            new JsonChange(ChangeKind.Changed, "/c", JsonSerializer.SerializeToElement("3"), JsonSerializer.SerializeToElement("4"))
+            new JsonChange(ChangeKind.Changed, "", JsonSerializer.SerializeToElement("3"), JsonSerializer.SerializeToElement("4"))
+        };
+
+        // Act
+        var result = changes.UnderPath("").ToList();
+
+        // Assert
+        Assert.Equal(3, result.Count);
+    }
+
+    [Fact]
+    public void UnderPath_WithSlashPrefix_MatchesOnlyEmptyNamedProperty()
+    {
+        // Arrange: "/" is the pointer to the property with empty name, e.g. {"":1} vs {"":2}
+        var changes = new JsonChange[]
+        {
+            new JsonChange(ChangeKind.Changed, "/", JsonSerializer.SerializeToElement(1), JsonSerializer.SerializeToElement(2)),
+            new JsonChange(ChangeKind.Added, "/a", null, JsonSerializer.SerializeToElement("1"))
         };
 
         // Act
         var result = changes.UnderPath("/").ToList();
 
         // Assert
-        Assert.Equal(3, result.Count);
+        Assert.Single(result);
+        Assert.Equal("/", result[0].Path);
+    }
+
+    [Fact]
+    public void UnderPath_WithEscapedSegment_MatchesEscapedPointerOnly()
+    {
+        // Arrange: "~1" encodes "/" inside a segment, so "/a~1b" is one property, not "/a/b"
+        var changes = new JsonChange[]
+        {
+            new JsonChange(ChangeKind.Changed, "/a~1b", JsonSerializer.SerializeToElement(1), JsonSerializer.SerializeToElement(2)),
+            new JsonChange(ChangeKind.Added, "/a~1b/c", null, JsonSerializer.SerializeToElement("x")),
+            new JsonChange(ChangeKind.Changed, "/a/b", JsonSerializer.SerializeToElement(3), JsonSerializer.SerializeToElement(4))
+        };
+
+        // Act
+        var result = changes.UnderPath("/a~1b").ToList();
+
+        // Assert
+        Assert.Equal(2, result.Count);
+        Assert.Equal("/a~1b", result[0].Path);
+        Assert.Equal("/a~1b/c", result[1].Path);
     }
 
     [Fact]
@@ -178,20 +216,21 @@ public class JsonChangeExtensionsTests
     }
 
     [Fact]
-    public void UnderPath_WithTrailingSlash_ReturnsMatchingChanges()
+    public void UnderPath_WithTrailingSlash_MatchesEmptyNamedChildOnly()
     {
-        // Arrange
+        // Arrange: "/user/" points to the empty-named child of "/user", not to "/user" itself
         var changes = new JsonChange[]
         {
             new JsonChange(ChangeKind.Changed, "/user/name", JsonSerializer.SerializeToElement("old"), JsonSerializer.SerializeToElement("new")),
-            new JsonChange(ChangeKind.Added, "/user/age", null, JsonSerializer.SerializeToElement(30))
+            new JsonChange(ChangeKind.Added, "/user/", null, JsonSerializer.SerializeToElement(30))
         };
 
         // Act
         var result = changes.UnderPath("/user/").ToList();
 
         // Assert
-        Assert.Equal(2, result.Count);
+        Assert.Single(result);
+        Assert.Equal("/user/", result[0].Path);
     }
 
     [Fact]
