@@ -25,8 +25,8 @@ namespace JsonDiff;
 /// </list>
 /// <para>
 /// Because of the null-as-delete rule, a merge patch cannot express the value <c>null</c> for a
-/// member. A property whose value changed to JSON <c>null</c> is therefore indistinguishable from a
-/// removal once formatted. Callers that must preserve explicit nulls should use
+/// member, and this formatter rejects such changes rather than silently emitting a removal. Callers
+/// that must preserve explicit nulls or replace objects exactly should use
 /// <see cref="JsonPatchFormatter"/> (RFC 6902) instead.
 /// </para>
 /// <para>
@@ -86,7 +86,12 @@ public static class JsonMergePatchFormatter
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// Thrown when a path contains an array index. RFC 7386 can replace an entire
-    /// array, but it cannot express an edit to an individual array element. Also thrown when a change
+    /// array, but it cannot express an edit to an individual array element. Also thrown when an
+    /// <see cref="ChangeKind.Added"/> or <see cref="ChangeKind.Changed"/> change's
+    /// <see cref="JsonChange.Right"/> is JSON <c>null</c>, because a null member would be read as a removal.
+    /// Also thrown for a <see cref="ChangeKind.Changed"/> change where both
+    /// <see cref="JsonChange.Left"/> and <see cref="JsonChange.Right"/> are objects, because merging
+    /// would keep keys that exist only in the left object. Also thrown when a change
     /// has a kind that this formatter does not handle (currently <see cref="ChangeKind.Moved"/>).
     /// </exception>
     public static string ToJsonMergePatch(IReadOnlyList<JsonChange> changes)
@@ -112,12 +117,7 @@ public static class JsonMergePatchFormatter
 
             node.Children.Clear();
             node.HasValue = true;
-            node.Value = change.Kind switch
-            {
-                ChangeKind.Added or ChangeKind.Changed => change.Right,
-                ChangeKind.Removed => null,
-                _ => throw new NotSupportedException($"Change kind '{change.Kind}' is not supported by JSON Merge Patch.")
-            };
+            node.Value = ValueFor(change);
         }
 
         using var stream = new MemoryStream();
@@ -126,6 +126,35 @@ public static class JsonMergePatchFormatter
         writer.Flush();
 
         return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private static JsonElement? ValueFor(JsonChange change)
+    {
+        switch (change.Kind)
+        {
+            case ChangeKind.Removed:
+                return null;
+
+            case ChangeKind.Added or ChangeKind.Changed:
+                if (change.Right is not { ValueKind: not JsonValueKind.Null } right)
+                {
+                    throw new NotSupportedException(
+                        $"JSON Merge Patch cannot express a null value at '{change.Path}': a null member is read as a removal (RFC 7386). Use JsonPatchFormatter instead.");
+                }
+
+                if (change.Kind == ChangeKind.Changed
+                    && right.ValueKind == JsonValueKind.Object
+                    && change.Left is { ValueKind: JsonValueKind.Object })
+                {
+                    throw new NotSupportedException(
+                        $"JSON Merge Patch cannot replace the object at '{change.Path}': a merge patch merges into the existing object, so keys missing from the new value would survive. Use JsonPatchFormatter instead.");
+                }
+
+                return right;
+
+            default:
+                throw new NotSupportedException($"Change kind '{change.Kind}' is not supported by JSON Merge Patch.");
+        }
     }
 
     private static bool IsArrayIndex(string segment)

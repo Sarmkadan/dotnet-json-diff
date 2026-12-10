@@ -80,6 +80,8 @@ Console.WriteLine(patch);
 
 Removed properties become `null`. Merge Patch replaces arrays as whole values, so a change to an individual array element throws `NotSupportedException`.
 
+Merge Patch cannot express JSON `null` as a value. In RFC 7386, a `null` member means "delete", so a value that changed to `null` would silently be removed on apply. `ToJsonMergePatch` therefore throws `NotSupportedException` for any `Added` or `Changed` change whose new value is `null` (for example, `{"a":1}` → `{"a":null}`). Use `JsonPatchFormatter` for those cases. The same applies to a `Changed` change where both sides are objects (this happens with `MaxDepth` truncation): a merge would keep keys that exist only on the left, so the formatter throws. Null members nested inside an added object are also deleted on apply; the formatter does not inspect nested values.
+
 ```csharp
 using JsonDiff;
 
