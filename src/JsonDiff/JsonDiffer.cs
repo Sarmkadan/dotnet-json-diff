@@ -360,7 +360,8 @@ public static class JsonDiffer
         for (var i = 0; i < common; i++)
             Walk(path.Append(i.ToString()), l[i], r[i], opt, sink, depth + 1, ref nodeCount, ct);
 
-        for (var i = common; i < l.Length; i++)
+        // Removed in descending index order so sequential RFC 6902 "remove" ops keep later indices valid.
+        for (var i = l.Length - 1; i >= common; i--)
             sink.Add(new JsonChange(ChangeKind.Removed, path.Append(i.ToString()).ToPointerString(), l[i].Clone(), null));
 
         for (var i = common; i < r.Length; i++)
@@ -526,14 +527,18 @@ public static class JsonDiffer
         var isAdded = l.Length < r.Length; // true if right is longer (added elements), false if left is longer (removed elements)
 
         // Reports the extra elements of the longer array in [start, end) as Added or Removed.
+        // Added run ascending; Removed run descending so sequential RFC 6902 "remove" ops stay index-valid.
         void ReportRun(int start, int end)
         {
-            for (var i = start; i < end; i++)
+            if (isAdded)
             {
-                var elementPath = path.Append(i.ToString()).ToPointerString();
-                sink.Add(isAdded
-                    ? new JsonChange(ChangeKind.Added, elementPath, null, longer[i].Clone())
-                    : new JsonChange(ChangeKind.Removed, elementPath, longer[i].Clone(), null));
+                for (var i = start; i < end; i++)
+                    sink.Add(new JsonChange(ChangeKind.Added, path.Append(i.ToString()).ToPointerString(), null, longer[i].Clone()));
+            }
+            else
+            {
+                for (var i = end - 1; i >= start; i--)
+                    sink.Add(new JsonChange(ChangeKind.Removed, path.Append(i.ToString()).ToPointerString(), longer[i].Clone(), null));
             }
         }
 
@@ -572,7 +577,7 @@ public static class JsonDiffer
         for (var i = 0; i < common; i++)
             Walk(path.Append(i.ToString()), l[i], r[i], opt, sink, depth + 1, ref nodeCount, ct);
 
-        for (var i = common; i < l.Length; i++)
+        for (var i = l.Length - 1; i >= common; i--)
             sink.Add(new JsonChange(ChangeKind.Removed, path.Append(i.ToString()).ToPointerString(), l[i].Clone(), null));
 
         for (var i = common; i < r.Length; i++)

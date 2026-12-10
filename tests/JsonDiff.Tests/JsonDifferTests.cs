@@ -297,7 +297,7 @@ public class JsonDifferTests
 
         Assert.Equal(2, shrunk.Count);
         Assert.All(shrunk, c => Assert.Equal(ChangeKind.Removed, c.Kind));
-        Assert.Equal(["/0", "/1"], shrunk.Select(c => c.Path));
+        Assert.Equal(["/1", "/0"], shrunk.Select(c => c.Path));
     }
 
     /// <summary>
