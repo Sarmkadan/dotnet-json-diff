@@ -65,9 +65,21 @@ public static class PatchApplier
             case "move":
             {
                 var from = ReadString(op, "from");
-                if (path.StartsWith(from + "/", StringComparison.Ordinal) || path == from)
+                if (from.Length == 0)
+                {
+                    throw new JsonDiffException("A move operation cannot take the document root as its source.", path);
+                }
+
+                if (path.StartsWith(from + "/", StringComparison.Ordinal))
                 {
                     throw new JsonDiffException("A move operation cannot target one of its own children.", path);
+                }
+
+                if (path == from)
+                {
+                    // RFC 6902 4.4: moving a location onto itself is a no-op, but the source must still exist.
+                    Resolve(root, from, path);
+                    return root;
                 }
 
                 var moved = Resolve(root, from, path)?.DeepClone();
