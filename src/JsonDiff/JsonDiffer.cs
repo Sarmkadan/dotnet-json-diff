@@ -371,45 +371,76 @@ public static class JsonDiffer
     private static void WalkArrayUnordered(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         // For unordered comparison, we need to match elements by deep equality
-        // We'll use a multiset approach: match elements from left to right, report unmatched as removed/added
-
-        var leftElements = l.ToList();
-        var rightElements = r.ToList();
+        // We'll use a multiset approach: match elements from left to right, report unmatched as removed/added.
+        // Removed paths are indices into the left array; Added paths are indices into the right array.
 
         // First pass: find matching elements (deep equality)
-        var matchedLeftIndices = new bool[leftElements.Count];
-        var matchedRightIndices = new bool[rightElements.Count];
+        var matchedLeftIndices = new bool[l.Length];
+        var matchedRightIndices = new bool[r.Length];
 
-        for (int i = 0; i < leftElements.Count; i++)
+        for (int i = 0; i < l.Length; i++)
         {
-            for (int j = 0; j < rightElements.Count; j++)
+            ct.ThrowIfCancellationRequested();
+
+            for (int j = 0; j < r.Length; j++)
             {
-                if (!matchedRightIndices[j] && WalkAndCompare(path, leftElements[i], rightElements[j], opt, depth + 1, nodeCount))
+                if (!matchedRightIndices[j] && WalkAndCompare(path, l[i], r[j], opt, depth + 1, nodeCount))
                 {
                     matchedLeftIndices[i] = true;
                     matchedRightIndices[j] = true;
+
+                    // A matched element is traversed as part of the diff, so it counts toward MaxNodeCount.
+                    nodeCount += CountNodes(l[i]);
+                    if (opt.MaxNodeCount.HasValue && nodeCount > opt.MaxNodeCount.Value)
+                    {
+                        throw new JsonDiffLimitExceededException(
+                            $"JSON document exceeds maximum node count limit of {opt.MaxNodeCount.Value} nodes at path '{path.ToPointerString()}'.",
+                            path.ToPointerString());
+                    }
+
                     break;
                 }
             }
         }
 
         // Report removed elements (in left but not matched in right)
-        for (int i = 0; i < leftElements.Count; i++)
+        for (int i = 0; i < l.Length; i++)
         {
             if (!matchedLeftIndices[i])
             {
-                sink.Add(new JsonChange(ChangeKind.Removed, path.Append(i.ToString()).ToPointerString(), leftElements[i].Clone(), null));
+                sink.Add(new JsonChange(ChangeKind.Removed, path.Append(i.ToString()).ToPointerString(), l[i].Clone(), null));
             }
         }
 
         // Report added elements (in right but not matched in left)
-        for (int j = 0; j < rightElements.Count; j++)
+        for (int j = 0; j < r.Length; j++)
         {
             if (!matchedRightIndices[j])
             {
-                sink.Add(new JsonChange(ChangeKind.Added, path.Append((l.Length + j).ToString()).ToPointerString(), null, rightElements[j].Clone()));
+                sink.Add(new JsonChange(ChangeKind.Added, path.Append(j.ToString()).ToPointerString(), null, r[j].Clone()));
             }
         }
+    }
+
+    /// <summary>
+    /// Counts <paramref name="element"/> and all of its descendants, mirroring how <see cref="Walk"/> counts nodes.
+    /// </summary>
+    private static int CountNodes(JsonElement element)
+    {
+        var count = 1;
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var p in element.EnumerateObject())
+                    count += CountNodes(p.Value);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                    count += CountNodes(item);
+                break;
+        }
+
+        return count;
     }
 
     /// <summary>
