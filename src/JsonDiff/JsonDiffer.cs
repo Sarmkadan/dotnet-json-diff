@@ -682,11 +682,15 @@ public static class JsonDiffer
 
     /// <summary>
     /// Compares two JSON number elements according to the configured number-comparison strategy.
-    /// In semantic mode, values are compared as <see cref="decimal"/> when both parse (so 550
+    /// In semantic mode, values are compared as <see cref="decimal"/> when both parse (so
     /// <c>1</c> == <c>1.0</c>, <c>100</c> == <c>1e2</c>, <c>0</c> == <c>-0</c>, and 28+ digit
     /// decimals keep full precision instead of being rounded through <see cref="double"/>).
-    /// Values outside the decimal range fall back to <see cref="double"/>, and finally to
-    /// ordinal raw-text comparison (e.g. <c>1e400</c> vs <c>1e400</c>).
+    /// Values outside the decimal range fall back to <see cref="double"/>; however, if both
+    /// values are infinite or NaN (where distinct lexical forms like <c>1e400</c> and <c>1e401</c>
+    /// both become <see cref="double.PositiveInfinity"/>), the comparison falls back to ordinal
+    /// raw-text comparison to preserve lexical distinction. If both parse as decimal but the
+    /// decimal values are equal while the raw text differs (e.g. underflow to zero), the
+    /// comparison also falls back to double and then raw-text comparison.
     /// </summary>
     private static bool NumbersEqual(JsonElement left, JsonElement right, DiffOptions opt)
     {
@@ -696,12 +700,47 @@ public static class JsonDiffer
         if (!opt.NumericTolerance || opt.NumberComparison == NumberComparison.Exact)
             return string.Equals(leftRaw, rightRaw, StringComparison.Ordinal);
 
-        if (decimal.TryParse(leftRaw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ld)
-            && decimal.TryParse(rightRaw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rd))
-            return ld == rd;
+        // Try decimal first - preserves full precision for values within decimal range
+        var leftDecimalParsed = decimal.TryParse(leftRaw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ld);
+        var rightDecimalParsed = decimal.TryParse(rightRaw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rd);
 
-        if (left.TryGetDouble(out var lf) && right.TryGetDouble(out var rf))
-            return lf.Equals(rf);
+        if (leftDecimalParsed && rightDecimalParsed)
+        {
+            if (ld != rd)
+                return false;
+
+            // Both parsed to the same decimal value. If the raw text differs, they might be
+            // distinct values that underflowed/overflowed to the same decimal (e.g. 4.94e-324 vs 0).
+            // Fall back to double comparison to distinguish them.
+            if (!string.Equals(leftRaw, rightRaw, StringComparison.Ordinal))
+            {
+                if (left.TryGetDouble(out var lf) && right.TryGetDouble(out var rf))
+                {
+                    // If both are infinite or NaN, distinct lexical forms would collapse to the
+                    // same double value. Fall back to raw-text comparison to preserve distinction.
+                    if (double.IsInfinity(lf) || double.IsInfinity(rf) || double.IsNaN(lf) || double.IsNaN(rf))
+                    {
+                        return string.Equals(leftRaw, rightRaw, StringComparison.Ordinal);
+                    }
+                    return lf.Equals(rf);
+                }
+                return string.Equals(leftRaw, rightRaw, StringComparison.Ordinal);
+            }
+            return true;
+        }
+
+        // Fall back to double for values outside decimal range
+        if (left.TryGetDouble(out var lf2) && right.TryGetDouble(out var rf2))
+        {
+            // If both are infinite or NaN, distinct lexical forms (e.g. 1e400 vs 1e401)
+            // would collapse to the same double value. Fall back to raw-text comparison
+            // to preserve the distinction.
+            if (double.IsInfinity(lf2) || double.IsInfinity(rf2) || double.IsNaN(lf2) || double.IsNaN(rf2))
+            {
+                return string.Equals(leftRaw, rightRaw, StringComparison.Ordinal);
+            }
+            return lf2.Equals(rf2);
+        }
 
         return string.Equals(leftRaw, rightRaw, StringComparison.Ordinal);
     }
