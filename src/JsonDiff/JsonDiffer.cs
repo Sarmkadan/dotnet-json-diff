@@ -70,10 +70,10 @@ public static class JsonDiffer
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
 
-        var changes = new List<JsonChange>();
+        var changes = new ChangeSink(options.MaxChanges);
         int nodeCount = 0;
         Walk(JsonPointer.Root, left, right, options, changes, 0, ref nodeCount, cancellationToken);
-        return changes;
+        return changes.Changes;
     }
 
     /// <summary>
@@ -243,7 +243,29 @@ public static class JsonDiffer
         return items;
     }
 
-    private static void Walk(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    /// <summary>
+    /// Collects changes in emission order and enforces <see cref="DiffOptions.MaxChanges"/>.
+    /// </summary>
+    private sealed class ChangeSink(int? maxChanges)
+    {
+        private readonly List<JsonChange> _changes = new();
+
+        public IReadOnlyList<JsonChange> Changes => _changes;
+
+        public void Add(JsonChange change)
+        {
+            if (maxChanges.HasValue && _changes.Count >= maxChanges.Value)
+            {
+                throw new JsonDiffLimitExceededException(
+                    $"JSON diff exceeds maximum change count limit of {maxChanges.Value} changes at path '{change.Path}'.",
+                    change.Path);
+            }
+
+            _changes.Add(change);
+        }
+    }
+
+    private static void Walk(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -289,7 +311,7 @@ public static class JsonDiffer
         }
     }
 
-    private static void WalkObject(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    private static void WalkObject(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         var comparer = opt.IgnorePropertyCase
             ? StringComparer.OrdinalIgnoreCase
@@ -332,7 +354,7 @@ public static class JsonDiffer
         return props;
     }
 
-    private static void WalkArray(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    private static void WalkArray(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         var l = ToElementArray(left);
         var r = ToElementArray(right);
@@ -358,7 +380,7 @@ public static class JsonDiffer
         }
     }
 
-    private static void WalkArrayOrdered(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    private static void WalkArrayOrdered(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         var common = Math.Min(l.Length, r.Length);
 
@@ -373,7 +395,7 @@ public static class JsonDiffer
             sink.Add(new JsonChange(ChangeKind.Added, path.Append(i.ToString()).ToPointerString(), null, r[i].Clone()));
     }
 
-    private static void WalkArrayUnordered(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    private static void WalkArrayUnordered(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         // For unordered comparison, we need to match elements by deep equality
         // We'll use a multiset approach: match elements from left to right, report unmatched as removed/added.
@@ -461,7 +483,7 @@ public static class JsonDiffer
     /// left index; right elements that are unkeyed, repeat an earlier right key, or have no left partner are Added
     /// at their right index. Removed changes are emitted in descending index order and Added in ascending order.
     /// </remarks>
-    private static void WalkArrayKeyed(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    private static void WalkArrayKeyed(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(opt.ArrayKeySelector))
         {
@@ -588,7 +610,7 @@ public static class JsonDiffer
         return false;
     }
 
-    private static void HandleArrayShifts(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
+    private static void HandleArrayShifts(JsonPointer path, JsonElement[] l, JsonElement[] r, DiffOptions opt, ChangeSink sink, int depth, ref int nodeCount, CancellationToken ct)
     {
         var shorter = l.Length < r.Length ? l : r;
         var longer = l.Length < r.Length ? r : l;

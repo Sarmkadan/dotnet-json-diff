@@ -119,7 +119,7 @@ public sealed class DiffOptions : IDiffOptions
     public int? MaxArrayShiftDetectionSize { get; init; } = 1000;
 
     /// <summary>
-    /// Maximum number of changes to report before truncating the result.
+    /// Maximum number of changes to report. Reporting one more change than this throws instead of truncating.
     /// When <c>null</c>, no limit is applied (unlimited changes).
     /// Defaults to <c>null</c>.
     /// </summary>

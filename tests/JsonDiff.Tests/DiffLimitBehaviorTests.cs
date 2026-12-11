@@ -20,6 +20,43 @@ public class DiffLimitBehaviorTests
     }
 
     [Fact]
+    public void Diff_ChangesEqualToMaxChanges_DoesNotThrow()
+    {
+        const string left = "{\"a\":1,\"b\":2,\"c\":3}";
+        const string right = "{\"a\":4,\"b\":5,\"c\":6}";
+        var options = new DiffOptions { MaxChanges = 3 };
+
+        var changes = JsonDiffer.Diff(left, right, options);
+
+        Assert.Equal(3, changes.Count);
+        Assert.Equal(new[] { "/a", "/b", "/c" }, changes.Select(c => c.Path));
+    }
+
+    [Fact]
+    public void Diff_ChangesExceedMaxChanges_ThrowsWithPathOfOffendingChange()
+    {
+        const string left = "{\"a\":1,\"b\":2,\"c\":3}";
+        const string right = "{\"a\":4,\"b\":5,\"c\":6}";
+        var options = new DiffOptions { MaxChanges = 2 };
+
+        var exception = Assert.Throws<JsonDiffLimitExceededException>(
+            () => JsonDiffer.Diff(left, right, options));
+
+        Assert.Equal("/c", exception.Path);
+        Assert.Contains("maximum change count limit of 2", exception.Message);
+    }
+
+    [Fact]
+    public void DeepEquals_ChangesExceedMaxChanges_ReturnsFalseWithoutThrowing()
+    {
+        const string left = "{\"a\":1,\"b\":2,\"c\":3}";
+        const string right = "{\"a\":4,\"b\":5,\"c\":6}";
+        var options = new DiffOptions { MaxChanges = 1 };
+
+        Assert.False(JsonDiffer.DeepEquals(left, right, options));
+    }
+
+    [Fact]
     public void Diff_MaxNodeCountExceededByWideDocument_ThrowsLimitExceededException()
     {
         const string left = "{\"a\":{\"value\":1},\"b\":{\"value\":2},\"c\":{\"value\":3}}";
