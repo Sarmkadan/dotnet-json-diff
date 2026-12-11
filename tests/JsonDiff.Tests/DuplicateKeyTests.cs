@@ -87,4 +87,151 @@ public class DuplicateKeyTests
         var changes = JsonDiffer.Diff("{\"o\":{\"x\":1,\"x\":2}}", "{\"o\":{\"x\":2}}");
         Assert.Empty(changes);
     }
+
+    private static DiffOptions IgnoreCase() => new() { IgnorePropertyCase = true };
+
+    /// <summary>
+    /// With IgnorePropertyCase, case-colliding keys on the left fold into one property; the last occurrence's value is used.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysOnLeftOnly_LastValueWins()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":1,\"A\":2}", "{\"a\":2}", IgnoreCase());
+        Assert.Empty(changes);
+    }
+
+    /// <summary>
+    /// Colliding keys on the left only: the folded property is compared using its last value (2), not the first (1).
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysOnLeftOnly_DifferingValue_ReportsLastLeftValue()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":1,\"A\":2}", "{\"a\":1}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Changed, c.Kind);
+        Assert.Equal("/a", c.Path);
+        Assert.Equal(2, c.Left!.Value.GetInt32());
+        Assert.Equal(1, c.Right!.Value.GetInt32());
+    }
+
+    /// <summary>
+    /// Case-colliding keys on the right only: the folded property is compared using its last value.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysOnRightOnly_LastValueWins()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":2}", "{\"a\":1,\"A\":2}", IgnoreCase());
+        Assert.Empty(changes);
+    }
+
+    /// <summary>
+    /// Colliding keys on the right only, with a different last value: reported as Changed at the left spelling.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysOnRightOnly_DifferingValue_ReportsLastRightValue()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":2}", "{\"a\":1,\"A\":3}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Changed, c.Kind);
+        Assert.Equal("/a", c.Path);
+        Assert.Equal(2, c.Left!.Value.GetInt32());
+        Assert.Equal(3, c.Right!.Value.GetInt32());
+    }
+
+    /// <summary>
+    /// Colliding keys missing from the right are reported once as Removed, with the last left value.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysRemoved_ReportedOnceWithLastValue()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":1,\"A\":2}", "{}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Removed, c.Kind);
+        Assert.Equal("/a", c.Path);
+        Assert.Equal(2, c.Left!.Value.GetInt32());
+    }
+
+    /// <summary>
+    /// Colliding keys added on the right are reported once as Added, using the first-seen right spelling and the last value.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysAdded_UsesFirstSeenSpellingAndLastValue()
+    {
+        var changes = JsonDiffer.Diff("{}", "{\"A\":1,\"a\":2}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Added, c.Kind);
+        Assert.Equal("/A", c.Path);
+        Assert.Equal(2, c.Right!.Value.GetInt32());
+    }
+
+    /// <summary>
+    /// Colliding keys with different spellings on both sides that end with equal last values produce no change.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysOnBothSides_DifferentSpellings_EqualLastValues_NoChange()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":1,\"A\":2}", "{\"A\":1,\"a\":2}", IgnoreCase());
+        Assert.Empty(changes);
+    }
+
+    /// <summary>
+    /// Colliding keys on both sides with different spellings and last values: Changed is reported at the
+    /// left-side first-seen spelling ("a"), with the last value from each side.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_CollidingKeysOnBothSides_DifferentSpellings_ReportsLeftSpelling()
+    {
+        var changes = JsonDiffer.Diff("{\"a\":1,\"A\":2}", "{\"A\":1,\"a\":3}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Changed, c.Kind);
+        Assert.Equal("/a", c.Path);
+        Assert.Equal(2, c.Left!.Value.GetInt32());
+        Assert.Equal(3, c.Right!.Value.GetInt32());
+    }
+
+    /// <summary>
+    /// A Changed property under IgnorePropertyCase reports the left document's spelling in its Path ("Items" vs "items" gives /Items).
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_ChangedProperty_PathUsesLeftSpelling()
+    {
+        var changes = JsonDiffer.Diff("{\"Items\":1}", "{\"items\":2}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Changed, c.Kind);
+        Assert.Equal("/Items", c.Path);
+    }
+
+    /// <summary>
+    /// Nested Changed property under IgnorePropertyCase: the Path keeps the left spelling at every level.
+    /// </summary>
+    [Fact]
+    public void IgnoreCase_NestedChangedProperty_PathUsesLeftSpellingAtEachLevel()
+    {
+        var changes = JsonDiffer.Diff("{\"Items\":{\"Qty\":1}}", "{\"items\":{\"qty\":2}}", IgnoreCase());
+        var c = Assert.Single(changes);
+        Assert.Equal("/Items/Qty", c.Path);
+    }
+
+    /// <summary>
+    /// DeepEquals agrees with Diff (no changes) for case-colliding inputs under IgnorePropertyCase.
+    /// </summary>
+    [Theory]
+    [InlineData("{\"a\":1,\"A\":2}", "{\"a\":2}", true)]
+    [InlineData("{\"a\":1,\"A\":2}", "{\"a\":1}", false)]
+    [InlineData("{\"a\":2}", "{\"a\":1,\"A\":2}", true)]
+    [InlineData("{\"a\":1,\"A\":2}", "{\"A\":1,\"a\":2}", true)]
+    [InlineData("{\"a\":1,\"A\":2}", "{\"A\":1,\"a\":3}", false)]
+    [InlineData("{\"Items\":1}", "{\"items\":2}", false)]
+    [InlineData("{\"a\":1,\"A\":2}", "{}", false)]
+    [InlineData("{}", "{\"A\":1,\"a\":2}", false)]
+    public void IgnoreCase_CollidingKeys_DeepEqualsAgreesWithDiff(string left, string right, bool expectedEqual)
+    {
+        var options = IgnoreCase();
+
+        var changes = JsonDiffer.Diff(left, right, options);
+        var deepEqual = JsonDiffer.DeepEquals(left, right, options);
+
+        Assert.Equal(expectedEqual, changes.Count == 0);
+        Assert.Equal(changes.Count == 0, deepEqual);
+    }
 }
