@@ -94,6 +94,11 @@ public static class JsonMergePatchFormatter
     /// would keep keys that exist only in the left object. Also thrown when a change
     /// has a kind that this formatter does not handle (currently <see cref="ChangeKind.Moved"/>).
     /// </exception>
+    /// <exception cref="JsonMergeException">
+    /// Thrown when a <see cref="JsonException"/> or <see cref="InvalidOperationException"/> occurs while
+    /// writing the merge patch. The original exception is the inner exception, and
+    /// <see cref="JsonMergeException.Path"/> is the pointer of the node being written.
+    /// </exception>
     public static string ToJsonMergePatch(IReadOnlyList<JsonChange> changes)
     {
         ArgumentNullException.ThrowIfNull(changes);
@@ -122,7 +127,7 @@ public static class JsonMergePatchFormatter
 
         using var stream = new MemoryStream();
         using var writer = new Utf8JsonWriter(stream);
-        WriteNode(writer, root);
+        WriteNode(writer, root, new List<string>());
         writer.Flush();
 
         return Encoding.UTF8.GetString(stream.ToArray());
@@ -185,30 +190,55 @@ public static class JsonMergePatchFormatter
         return true;
     }
 
-    private static void WriteNode(Utf8JsonWriter writer, PatchNode node)
+    private static void WriteNode(Utf8JsonWriter writer, PatchNode node, List<string> path)
     {
-        if (node.HasValue)
+        try
         {
-            if (node.Value.HasValue)
+            if (node.HasValue)
             {
-                node.Value.Value.WriteTo(writer);
-            }
-            else
-            {
-                writer.WriteNullValue();
+                if (node.Value.HasValue)
+                {
+                    node.Value.Value.WriteTo(writer);
+                }
+                else
+                {
+                    writer.WriteNullValue();
+                }
+
+                return;
             }
 
-            return;
+            writer.WriteStartObject();
+            foreach (var child in node.Children)
+            {
+                writer.WritePropertyName(child.Key);
+                path.Add(child.Key);
+                WriteNode(writer, child.Value, path);
+                path.RemoveAt(path.Count - 1);
+            }
+
+            writer.WriteEndObject();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Only the innermost frame sees the raw exception; outer frames see JsonMergeException and let it pass.
+            var code = ex is JsonException
+                ? JsonMergeException.ErrorCode.InvalidPatch
+                : JsonMergeException.ErrorCode.InvalidOperation;
+
+            throw new JsonMergeException(code, "Failed to write the JSON Merge Patch document.", ToPointer(path), ex);
+        }
+    }
+
+    private static string ToPointer(List<string> segments)
+    {
+        var sb = new StringBuilder();
+        foreach (var segment in segments)
+        {
+            sb.Append('/').Append(JsonPointer.Escape(segment));
         }
 
-        writer.WriteStartObject();
-        foreach (var child in node.Children)
-        {
-            writer.WritePropertyName(child.Key);
-            WriteNode(writer, child.Value);
-        }
-
-        writer.WriteEndObject();
+        return sb.ToString();
     }
 
     private sealed class PatchNode
