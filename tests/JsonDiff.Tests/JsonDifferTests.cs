@@ -453,4 +453,69 @@ public class JsonDifferTests
         Assert.Equal(ChangeKind.Added, c.Kind);
         Assert.Equal("/items/0", c.Path);
     }
+
+    /// <summary>
+    /// Tests that when the longer array exceeds MaxArrayShiftDetectionSize, shift detection is skipped
+    /// and a leading insertion is reported index by index as Changed entries plus a trailing Added.
+    /// </summary>
+    [Fact]
+    public void InsertAtFront_LongerArrayOverShiftLimit_FallsBackToIndexByIndex()
+    {
+        // Arrange
+        const string left = "[2,3,4]";
+        const string right = "[1,2,3,4]";
+        var options = new DiffOptions { DetectArrayShifts = true, MaxArrayShiftDetectionSize = 3 };
+
+        // Act
+        var changes = JsonDiffer.Diff(left, right, options);
+
+        // Assert
+        Assert.Equal(
+            [ChangeKind.Changed, ChangeKind.Changed, ChangeKind.Changed, ChangeKind.Added],
+            changes.Select(c => c.Kind));
+        Assert.Equal(["/0", "/1", "/2", "/3"], changes.Select(c => c.Path));
+    }
+
+    /// <summary>
+    /// Tests that the same leading insertion is still reported as a single Added at /0 when the
+    /// longer array is exactly at MaxArrayShiftDetectionSize.
+    /// </summary>
+    [Fact]
+    public void InsertAtFront_LongerArrayAtShiftLimit_ReportsSingleAdded()
+    {
+        // Arrange
+        const string left = "[2,3,4]";
+        const string right = "[1,2,3,4]";
+        var options = new DiffOptions { DetectArrayShifts = true, MaxArrayShiftDetectionSize = 4 };
+
+        // Act
+        var changes = JsonDiffer.Diff(left, right, options);
+
+        // Assert
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Added, c.Kind);
+        Assert.Equal("/0", c.Path);
+    }
+
+    /// <summary>
+    /// Tests that a null MaxArrayShiftDetectionSize disables the size check, so a leading insertion
+    /// in an array larger than the default limit is still reported as a single Added at /0.
+    /// </summary>
+    [Fact]
+    public void InsertAtFront_NullShiftLimit_IgnoresSizeAndReportsSingleAdded()
+    {
+        // Arrange
+        var original = Enumerable.Range(1, 1500).Select(i => i.ToString()).ToArray();
+        var left = "[" + string.Join(",", original) + "]";
+        var right = "[0," + string.Join(",", original) + "]";
+        var options = new DiffOptions { DetectArrayShifts = true, MaxArrayShiftDetectionSize = null };
+
+        // Act
+        var changes = JsonDiffer.Diff(left, right, options);
+
+        // Assert
+        var c = Assert.Single(changes);
+        Assert.Equal(ChangeKind.Added, c.Kind);
+        Assert.Equal("/0", c.Path);
+    }
 }

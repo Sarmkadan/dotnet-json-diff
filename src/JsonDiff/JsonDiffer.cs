@@ -359,8 +359,10 @@ public static class JsonDiffer
         var l = ToElementArray(left);
         var r = ToElementArray(right);
 
-        // Handle array shift detection when enabled and arrays have different lengths
-        if (opt.DetectArrayShifts && l.Length != r.Length)
+        // Handle array shift detection when enabled, arrays have different lengths, and the longer
+        // array is within MaxArrayShiftDetectionSize (null = unlimited). Larger arrays use positional diffing.
+        if (opt.DetectArrayShifts && l.Length != r.Length
+            && (opt.MaxArrayShiftDetectionSize is not int maxSize || Math.Max(l.Length, r.Length) <= maxSize))
         {
             HandleArrayShifts(path, l, r, opt, sink, depth, ref nodeCount, ct);
             return;
