@@ -208,13 +208,13 @@ public static class JsonDiffer
 
     private static bool CompareArrays(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, int depth, ref int nodeCount)
     {
-        var l = left.EnumerateArray().ToArray();
-        var r = right.EnumerateArray().ToArray();
-
-        if (l.Length != r.Length)
+        if (left.GetArrayLength() != right.GetArrayLength())
         {
             return false;
         }
+
+        var l = ToElementArray(left);
+        var r = ToElementArray(right);
 
         for (var i = 0; i < l.Length; i++)
         {
@@ -226,6 +226,21 @@ public static class JsonDiffer
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Materializes the elements of a JSON array into a pre-sized array in a single pass.
+    /// </summary>
+    private static JsonElement[] ToElementArray(JsonElement array)
+    {
+        var items = new JsonElement[array.GetArrayLength()];
+        var i = 0;
+        foreach (var item in array.EnumerateArray())
+        {
+            items[i++] = item;
+        }
+
+        return items;
     }
 
     private static void Walk(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
@@ -311,24 +326,16 @@ public static class JsonDiffer
         var props = new Dictionary<string, JsonElement>(comparer);
         foreach (var p in obj.EnumerateObject())
         {
-            if (props.ContainsKey(p.Name))
-            {
-                // Key already exists - replace with current value (last wins)
-                props[p.Name] = p.Value;
-            }
-            else
-            {
-                // New key - add it
-                props.Add(p.Name, p.Value);
-            }
+            // Indexer assignment is a single lookup: it keeps the first occurrence's position and replaces its value.
+            props[p.Name] = p.Value;
         }
         return props;
     }
 
     private static void WalkArray(JsonPointer path, JsonElement left, JsonElement right, DiffOptions opt, List<JsonChange> sink, int depth, ref int nodeCount, CancellationToken ct)
     {
-        var l = left.EnumerateArray().ToArray();
-        var r = right.EnumerateArray().ToArray();
+        var l = ToElementArray(left);
+        var r = ToElementArray(right);
 
         // Handle array shift detection when enabled and arrays have different lengths
         if (opt.DetectArrayShifts && l.Length != r.Length)
@@ -505,9 +512,17 @@ public static class JsonDiffer
     private static string?[] ExtractKeys(JsonElement[] elements, string keySelector)
     {
         var keys = new string?[elements.Length];
+        // The selector is parsed once, on the first object element, so a malformed selector fails exactly where it did before.
+        IReadOnlyList<string>? segments = null;
         for (var i = 0; i < elements.Length; i++)
         {
-            if (TryGetKey(elements[i], keySelector, out var key, out _))
+            if (elements[i].ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            segments ??= JsonPointer.Parse(keySelector).Segments;
+            if (TryGetKey(elements[i], segments, out var key, out _))
             {
                 keys[i] = key;
             }
@@ -530,7 +545,7 @@ public static class JsonDiffer
         return first;
     }
 
-    private static bool TryGetKey(JsonElement element, string keySelector, out string? key, out JsonElement value)
+    private static bool TryGetKey(JsonElement element, IReadOnlyList<string> segments, out string? key, out JsonElement value)
     {
         key = null;
         value = element;
@@ -540,9 +555,9 @@ public static class JsonDiffer
             return false;
         }
 
-        // Shared RFC 6901 parser, so selectors escape keys exactly like emitted paths do.
+        // Segments come from the shared RFC 6901 parser, so selectors escape keys exactly like emitted paths do.
         JsonElement current = element;
-        foreach (var segment in JsonPointer.Parse(keySelector).Segments)
+        foreach (var segment in segments)
         {
             if (current.ValueKind != JsonValueKind.Object)
             {
@@ -672,7 +687,7 @@ public static class JsonDiffer
             case JsonValueKind.False:
                 return true; // same ValueKind already guaranteed by caller
             case JsonValueKind.String:
-                return string.Equals(left.GetString(), right.GetString(), StringComparison.Ordinal);
+                return right.ValueEquals(left.GetString());
             case JsonValueKind.Number:
                 return NumbersEqual(left, right, opt);
             default:
