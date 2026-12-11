@@ -201,6 +201,13 @@ public sealed class DiffOptions : IDiffOptions
     }
 
     /// <summary>
+    /// Creates a new <see cref="DiffOptionsBuilder"/> for fluent construction of <see cref="DiffOptions"/>.
+    /// Each call returns a new builder.
+    /// </summary>
+    /// <returns>A new builder with no options set.</returns>
+    public static DiffOptionsBuilder CreateBuilder() => new();
+
+    /// <summary>
     /// Returns <paramref name="options"/>, or <see cref="Default"/> when it is null, after validating it.
     /// </summary>
     internal static DiffOptions Resolve(DiffOptions? options)
